@@ -1,0 +1,115 @@
+# Multisim 14 .ms14 文件 — 踩坑记录
+
+从把「图 3-7 动态扫描显示电路」改到仿真显示 5656 的过程里试出来的。全是从真实失败里拿到的教训。
+
+## 0. 文件格式
+
+- `.ms14` 是一个压缩容器（PKWare DCL implode），解出来是 XML（根 `MSMElectronicsWorkbench`）。
+- 用 **electronics-workbench-decoder** 的 `ewd` / `ewe` CLI：
+  - `node ewd.js a.ms14` → `a.ms14.xml`
+  - `node ewe.js a.ms14.xml --format multisim` → `a.ms14`
+- 别手撸二进制。解码出来的 xml 可以直接用 lxml 改。
+
+## 1. 两个 lxml 坑（最容易翻车，先看这个）
+
+### 1.1 属性值里的换行被压成空格 → 仿真不跑
+
+XML 规范：解析属性值时，换行 → 空格。原文件里有一个 **`SimState="…"` 属性，12 万字节，全是 `\n` 分隔**（仿真设置）。
+lxml parse → write 之后，换行变空格；Multisim 认不出 sim 设置 →
+**netlist report 一切正常，但 RunSimulation 立刻停（SimulationState=0）**。
+
+修法：`fix_newlines_any.py <original.xml> <edited.xml>`
+- 从 original 找所有含换行的属性值（我们这次有 185 条：SimState 1 条 + String 85 + Value 73 + Output 26）
+- 把它们在 edited 里的“空格版”替换回原始带换行的版本
+- 修完 32 条匹配上就足够让仿真恢复（其余是重复文本 / 没被改到的）
+
+### 1.2 SUBCKT 文本的空白被折叠 → 模型坏
+
+SPICE 模型文本（`CiaSpiceTmpltExprt` 的 `Value`/`String` 属性）里 `\n` 也会被压平。
+修法：`fix_subckt_any.py <file.xml>`（它有一张从原始文件建好的 norm 表：`re.sub(r"\s+"," ",x).strip()` → 原文本）。
+我们那次 hit 46 miss 0。
+
+## 2. 电气连接（netlist）的表示
+
+- 每个引脚：`CIITPinSymbolComp`（`PortID` = 该引脚的 CiPort CiID）→ `Objects` 里有 `CIITPinConnectorComp`。
+- 连接点：`CODPinComp` 端点对象（带 `CenterX/CenterY` 坐标）→ 它的 `ConnectList` 指回 connector 的 item ID。
+- 导线：`CIITLinkComp` item — `Connect1` / `Connect2` 是两个端点的 ID；`Points` 是折线坐标（必须和端点 CenterX/CenterY 对齐，否则画面上看不到线）。
+- 导线可以多个共用同一个端点（hub）——我们曾把 4 根线都接到同一个 endpoint id，report 认。
+
+### ⚠ 千万不要改 CiNode 的 Ports 列表
+
+试过把某个端口的 CiID 从 0 网节点 Ports 里删掉/加到 VCC 节点 Ports —
+→ **`report_netlist` 直接崩**（exit -1073740940 / heap corruption）。
+**要改连接，只能动 wire**：删掉旧 `CIITLinkComp`，给引脚 connector 建一个新端点 `CODPinComp`，再建新 wire。
+
+建新端点的要点：
+- 端点对象（clone 模板）的 `ConnectList` 里放：`<Item ID="connector 的 item ID" Class="CIITPinConnectorComp"/>`
+- connector 的 `ConnectList` 里加：`<Item ID="新端点 ID" Class="CODPinComp"/>`
+- 端点 `CenterX/CenterY` 要设到引脚处（`symbol 变换 + connector 的 ptCenterX/ptCenterY`，用 M00..M21 算）
+
+## 3. connector 标号风格（CVirtualConnector）
+
+Multisim 里 **同名 CVirtualConnector 会自动互连**（report 里合并成一个 net）。
+要把某根线改成「标签式」：
+
+1. 深拷贝一套 connector：`CiComponent`（LocalName=名字）+ `CVirtualConnector` item + `CiPort` item
+2. 重新分配拷贝里所有 `ID` 属性和 `PortID` 的数值（用映射表）
+3. 改引用：`CVirtualConnector@CiComponent` → 新 CiComponent CiID；`CiPort@Component` → 新 CiID
+4. 改显示文字：属性值 == 原名字（如 `&ASCa`）的地方改成新名字（如 `&ASCVCC`）
+5. 把新 CiComponent 加入 `<CiCircuit><Components>` 列表
+6. 给这个 connector 的 pin 建端点，拉根短线到目标引脚端点即可
+
+名字别用 `VCC`/`0` 这类电源网名（试过：CVirtualConnector 叫 VCC 不会和 VCC 电源网合并 → 反而变成孤网）。
+要接电源网就直接拉一根 wire 到最近的 VCC/0 网端点（找最近的端点按 CenterX/CenterY 距离挑）。
+
+## 4. 克隆元件（电阻等）
+
+深拷贝 `CiComponent` item + symbol item + 2 个 `CiPort` item，然后：
+- 所有 `ID`、`PortID` 重新编号
+- `CiComponent.LocalName`、`SymCompID` 改新的；**`InstanceID` 要换新的**（沿用原值会重）
+- **`CiComponent/Ports` 里的 CiID 也要换成新 CiPort 的**（很容易忘！忘掉后 netlist report 认不出）
+- `<CiCircuit><Components>` 里加 `<Item CiID="新 CiID"/>`
+- 电阻的阻值在 `CiaParamList/parameters` 的第 2 个（index 1）`&ASC200` → `&ASC220`
+
+## 5. 开关的 “Value”
+
+交互式 SPDT 开关的初始位置字段是组件 `CiaCString` 列表的**第 5 个（index 4）**：'0' 或 '1'。
+- '0'（默认）→ pin2 接 pin1（VCC）→ 逻辑 1
+- '1' → pin2 接 pin3（0）→ 逻辑 0
+
+（之前有一次"一改就仿真挂"其实是 1.1 的换行坑，不是这个字段。）
+
+## 6. Multisim COM 自动化（multisim_mcp）
+
+```python
+from multisim_mcp.multisim_client import MultisimClient
+c = MultisimClient(); c.connect(); c.open_circuit(path)
+c.report_netlist(out_txt)        # 网表报告 → 文本
+c.get_circuit_image(out_png)     # 导出电路图（看布局）
+c.circuit.RunSimulation(0.5, False); c.circuit.SimulationState   # 1=在跑
+```
+
+- `SimulationState` 1 只在 RunSimulation 的这段时间出现；我们每 0.3s 采 8 次。
+- 崩溃会留僵尸 Multisim 进程 → `Get-Process multisim | Stop-Process -Force`，
+  然后 `Start-Process "…\Multisim.exe"` 等 ~25s 再 connect。
+- 多实例时 connect 可能连到别的实例 → 状态全是 0，先清再开。
+- `enum_outputs()` 返回空；`set_output_request("V(net)")` 会 COM error（-2147467259）。
+  想看波形读不到，可以只看 导出的图片 / SimulationState。
+
+## 7. netlist report 的名字对不上
+
+report 的 “Component” 列是**显示名**，可能不是 CiComponent 的 LocalName：
+例：LocalName 是 U6 的数码管 report 写 U4；开关 S3 显示 S1。
+**认人请按端口 / 连通关系，不要按名字。**
+（同理，report 的 net 名也不一定是 CiNode 的 LocalName。）
+
+## 8. 图 3-7 的 5656 是怎么出来的（示例）
+
+- 4511: DA=1Y, DB=2Y, DC→VCC, DD→0 → 5=0101, 6=0110
+- 153 / 138 的 A←V2(0.4Hz), B←V1(0.2Hz)（同一对）
+- 138: Y0~Y3 → O1~O4 → U3/U4/U6/U7 的 COM
+- 153 数据：1C0~1C3 ← S01~S04；2C0~2C3 ← S05~S08（本地开关 S2..S9）
+- 让 1C1、1C3、2C0、2C2 为 0 → 对应开关 S3、S5、S6、S8 的 CiaCString[4] 设 '1'
+- 于是 (A,B)=00→5, 01→6, 10→5, 11→6 → 动态扫描显示 **5656**
+
+成品见 `examples/fig37_5656/DynamicScan_5656_fig37.ms14`（760,195 字节）。

@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# scratch / output
+out/
+tmp/
+*.tmp
+
+# OS
+Thumbs.db
+.DS_Store

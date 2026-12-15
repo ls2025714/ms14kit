@@ -1,0 +1,60 @@
+# ms14kit
+
+Multisim 14 `.ms14` 文件的小工具箱 —— 从「图 3-7 动态扫描显示电路（显示 5656）」的实战里总结出来的脚本与踩坑记录。
+
+`.ms14` 是压缩的 XML。用 lxml 直接读改再写回，会踩好几处格式坑（轻则网表对但仿真挂，重则 report 崩溃）。这个仓库把**能用的做法**和**坑**一起留下来。
+
+## 目录
+
+```
+scripts/
+  fix_newlines_any.py   lxml 编辑后，恢复被压成空格的属性换行（SimState 等）★关键
+  fix_subckt_any.py     恢复被空白折叠弄坏的 SUBCKT 文本
+  report_any.py         用 Multisim COM 出网表报告 (netlist report)
+  simcheck_any.py       跑一次仿真，读 SimulationState
+  verify_fig37.py       对图 3-7 的网表报告做断言
+docs/
+  PITFALLS.md           .ms14 格式的坑（必读）
+examples/
+  fig37_5656/           成品例子：动态扫描显示 5656（.ms14 + 说明）
+```
+
+## 环境
+
+- Windows + Multisim 14.3（COM 自动化只支持 Windows）
+- Python 3.12（32 位）+ `pip install multisim-mcp pywin32 lxml`
+- Node.js + `npm install electronics-workbench-decoder`（它提供 `ewd` / `ewe` 两个 CLI）
+
+## 基本流程
+
+```powershell
+# 1) 解码：.ms14 -> .xml
+node ewd.js foo.ms14                      # 生成 foo.ms14.xml
+
+# 2) 用 lxml 改 XML（改线、改参数…）
+
+# 3) 修文本（★ 两步都要，否则仿真可能不跑）
+python scripts\fix_subckt_any.py foo.ms14.xml
+python scripts\fix_newlines_any.py orig.ms14.xml foo.ms14.xml
+
+# 4) 编码：.xml -> .ms14
+node ewe.js foo.ms14.xml --format multisim
+
+# 5) 验证
+python scripts\report_any.py foo.ms14 rep.txt
+python scripts\verify_fig37.py rep.txt
+python scripts\simcheck_any.py foo.ms14
+```
+
+## 踩坑速览（详细见 docs/PITFALLS.md）
+
+- lxml 会把**属性值里的换行压成空格**：`SimState`（12 万字节）被压坏 → 网表正常、**仿真就是起不来**（state 0）→ 用 `fix_newlines_any.py` 恢复。
+- lxml 会把 SUBCKT 文本的空白折叠 → 模型坏 → 用 `fix_subckt_any.py` 按原表的 norm 值恢复。
+- **不要改 CiNode 的 Ports 列表** → netlist report 直接崩（heap corruption）→ 要改连接就删旧 wire + 建新端点、新 wire。
+- connector 标号风格（同名 CVirtualConnector 自动互连）：克隆 `CiComponent + CVirtualConnector + CiPort` 三件套，重新分配 ID/PortID，同名即可。
+- 克隆元件别忘了：`CiCircuit/Components` 加引用、`CiComponent/Ports` 里的 CiID 也要换成新 CiPort 的、InstanceID 要唯一。
+- netlist report 的 “Component” 列是显示名，可能对不上 LocalName（U6 写成 U4、S3 写成 S1）——认连接关系，别认名字。
+
+## License
+
+MIT
