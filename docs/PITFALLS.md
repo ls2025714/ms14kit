@@ -113,3 +113,16 @@ report 的 “Component” 列是**显示名**，可能不是 CiComponent 的 Lo
 - 于是 (A,B)=00→5, 01→6, 10→5, 11→6 → 动态扫描显示 **5656**
 
 成品见 `examples/fig37_5656/DynamicScan_5656_fig37.ms14`（760,195 字节）。
+
+## 9. 2026-12-17 补：MultisimForge 重建路线
+
+老 builder 的文件问题多（VCCPWR 不供 5V → 探针读 vcc=0V；L/H 悬空；模型文本压平）→
+**直接 `multisimforge build` 重建**，详见 `docs/REBUILD_WORKFLOW.md`。要点：
+
+- 真零件：`multisimforge parts harvest sample.ms14`（收到 74LS00D、74LS138D、74163N、LM741CN、LM339AD、2N3904/3906、1N4001、LM317K…）。
+- 74163N 壳 + 数据库 74LS160 / 74LS161 模型文本（CRLF 换行，`.MODEL` 行改成实例 LocalName）→ 可用。
+- 74LS74 / 74HC74 的 d_chip 在仿真里 Q 不翻（74STD 7474N/74175N 原文本直接超时/崩）→ 用原语 **JK_FF / T_FF**。
+- 纯组合反馈（NAND 交叉耦合锁存器）→ sim 报 `Output not found`；反馈经过 d_chip 才行。
+- 单脚网没有导线（探针放不上）→ 输出接 10k 到 0。
+- 交互 Run 到点自动停 = spec 的 `sim_time`；`multisimforge set-sim-time file <秒>` 改。
+- 每次 survey/RunSimulation 会杀 Multisim → MultisimForge 的 COM worker 要重启。

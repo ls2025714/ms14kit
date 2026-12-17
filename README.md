@@ -1,4 +1,4 @@
-# ms14kit
+﻿# ms14kit
 
 Multisim 14 `.ms14` 文件的小工具箱 —— 从「图 3-7 动态扫描显示电路（显示 5656）」的实战里总结出来的脚本与踩坑记录。
 
@@ -15,6 +15,7 @@ scripts/
   verify_fig37.py       对图 3-7 的网表报告做断言
 docs/
   PITFALLS.md           .ms14 格式的坑（必读）
+  REBUILD_WORKFLOW.md   用 MultisimForge 重建整份电路（真零件 harvest + 数据库模型文本 + 自测，2026-12-17）
 examples/
   fig37_5656/           成品例子：动态扫描显示 5656（.ms14 + 说明）
 ```
@@ -58,3 +59,11 @@ python scripts\simcheck_any.py foo.ms14
 ## License
 
 MIT
+
+## 另一条路：MultisimForge 重建（2026-12-17）
+
+老 .ms14 用 XML 手术修不动时（VCCPWR 不供 5V、输入悬空、模型文本被压平…），
+直接拿 **harvest 来的真零件**（`multisimforge parts harvest sample.ms14`）+
+**数据库原版模型文本**（74163N 壳 + 74LS160/161 文本）重新 `multisimforge build`。
+14 个实验（D1–D7、A2–A8）的完整流程、spec 语法、验证方法、踩坑表：
+见 [docs/REBUILD_WORKFLOW.md](docs/REBUILD_WORKFLOW.md)。
