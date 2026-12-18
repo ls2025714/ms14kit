@@ -134,7 +134,7 @@ report 的 “Component” 列是**显示名**，可能不是 CiComponent 的 Lo
 ## 10. 2026-12-18 补：connect 风格真正生效的条件（15 个实验全部改成纯 connect）
 
 背景：把 15 个重建 `.ms14`（A2–A8、D1–D8）做成 `test.ms14` 的 connect 风格——每个可见引脚挂一个
-CVirtualConnector + 零长 stub 线，引脚之间不画导线，同名 connector 并网。**15/15 实测通过**
+CVirtualConnector + 一段 18 单位短导线连到引脚，引脚之间不画导线，同名 connector 并网。**15/15 实测通过**
 （新会话 RunSimulation `SimulationState=1`，report_netlist 的逐网分组与 wire 版一致，纯单脚网忽略）。
 
 ### 10.1 connector 能并网的 3 个硬条件（实测）
@@ -187,7 +187,7 @@ CVirtualConnector + 零长 stub 线，引脚之间不画导线，同名 connecto
    `CiNode.LocalName` 改 `&ASC<name>_net`。
 3. `convert_to_conn.py`：不设 `CONV_KEEPWIRES`（删全部旧 wire）、`CONV_SKIPNETS=""`（电源网也挂）、
    `CONV_NOWIRENM=1`（stub wire 删 ElectricalObject）、`CONV_REQUIRE_EP=1`（无端点对象脚跳过）。
-   它为每个真引脚 clone `CVirtualConnector+CiComponent+CiPort`、新端点、零长 stub wire，并给每对 (connector,pin) 建 CiNode。
+   它为每个真引脚 clone `CVirtualConnector+CiComponent+CiPort`、新端点、stub wire（先贴引脚，随后 `add_conn_lead.py` 拉出 18 单位），并给每对 (connector,pin) 建 CiNode。
 4. **把 connector 新端点 item 从 `CODComposite/Objects` 挪到 `CODComposite/ReferencedComponents`**（并网开关）。
 5. （一致性）按实际 item 重建 `CiCircuit/Nodes`、`CiCircuit/Components`。
 6. `xmlio.save` → 新会话 `open_circuit → RunSimulation → SimulationState==1 → report_netlist → StopSimulation`。
@@ -199,21 +199,26 @@ CVirtualConnector + 零长 stub 线，引脚之间不画导线，同名 connecto
 - 设 `TEMP/TMP` 到可写目录，否则 Win32COM `gen_py` 会报 PermissionError。
 - 15 个成品：`build_connect\*.ms14`；报告 `build_connect\*_report.txt`；中间件/脚本 `build_connect\_mf\fix\`。
 
-### 10.7 外观：connector 符号的“短引线”要按 native 布局重排（2026-12-18 追加）
+### 10.7 外观：“短引线”是真实导线：connector 要离引脚 18+ 单位（2026-12-18 追加）
 
-模板 connector（connect.ms14）里的 CIITPinSymbolComp 是旋转 -90° 的（Transformer-M00≈0, M01=1, M10=-1, M11≈0），
-菱形在根节点 (-5,-4) 处。直接 clone 后按“根节点平移到 (pin-5, pin)”放，会让 connector 内部那根 5 单位小引线
-变成**竖直**的、菱形落在引脚的斜上方 6 单位处 —— 在缩放后的图里就是“引脚旁边只有一堆小点，看不到短引线”。
+**踩的坑**：以为 test.ms14 的 stub 是零长线，于是把 connector 直接放在引脚端点上，只留 connector 符号内部那根
+5 单位小线段。结果图上就是“引脚旁边一堆小点”，看不到短引线（用户两次指出）。
+回看 test.ms14：42 根 connector stub 里只有 1 根是零长；其余长度是 18（17 根）、27（6 根）、45（7 根）、54（7 根），
+方向沿引脚向外（水平 27 根 + 竖直 4 根），`CIITLinkComp/Points` 是 2 个点。即：**connector 符号离引脚一段距离，用真实导线连过去**。
 
-native 	est.ms14 的 connector（相对它自己的 pin 端点，即 CODPinComp 的 CenterX/CenterY）：
-- pin symbol 原点 (-5, 0)，**无旋转**；内部 CODLineComp 0→5 水平 → 一段可见的 5 单位短引线正对引脚；
-- 外菱形中心 (-9, 0)，旋转 -45°（M00=0.7071, M01=-0.7071, M10=0.7071, M11=0.7071）；小内菱形同位置；
-- 文本锚点 (-7, -23)（在短引线上方）。
+同时 template connector（connect.ms14）的 `CIITPinSymbolComp` 是旋转 -90° 的，直接 clone 后内部引线是竖的、
+菱形在斜上方；native test.ms14 里它是无旋转的：
+- pin symbol 原点 = connector 端点 (-5, 0)，内部 `CODLineComp` 0→5 水平；
+- 外菱形中心 = 端点 (-9, 0)，旋转 -45°（M00=0.7071, M01=-0.7071, M10=0.7071, M11=0.7071）；小内菱形同位置；
+- 文本锚点 = 端点 (-7, -23)。
 
-修法（ix_conn_geometry.py，已并入 make_connect_final.py）：每个 connector 用其 pin 端点坐标 (tx,ty)：
-- root：M00..M11=1,0,0,1；M20=tx-5, M21=ty；
-- CIITPinSymbolComp：单位旋转、平移 (0,0)；
-- 两个 CODRectComp：45°旋转、平移 (-4, 0)（大菱形 0.7071、小菱形 0.88388）；
-- CIITSymTextCompName：单位旋转、平移 (-2, -23)。
-只改几何、不改任何 ID/端点/连接，netlist 与 state 重新验证不变（15/15）。改完后导图能看到
-“引脚 → 短引线 → 菱形 → 标签”的完整 on-page connector 样式。
+**修法**（`fix_conn_geometry.py` + `add_conn_lead.py`，都已并入 `make_connect_final.py`）：
+1. `fix_conn_geometry.py`：按上面的 native 布局重排每个 connector 的内部 transform（只改几何）；
+   root 先放在 (pin-5, pin)。
+2. `add_conn_lead.py`：把每个 connector 的端点沿“引脚向外”方向挪 LEAD=18 单位，
+   - 方向：该引脚所属器件的全部引脚坐标的包围盒中心 → 从中心指向引脚的主轴方向
+     （单引脚器件如 Ground：用符号图形 bbox 中心，ground 的横线在引脚下方 → 方向向上）；
+   - 移动 connector 端点 `CODPinComp` 的 CenterX/CenterY 到新位置，connector root 跟着设为 (new-5, new)；
+   - 把 stub wire 的 `Points` 改成 2 个点：connector 端点 → 引脚端点（wire 的 Connect1/Connect2 不变）。
+3. 之后照常新会话验证：`SimulationState=1` + report 分组与 wire 版一致（15/15）。
+   改完导图能看到清楚的“引脚 → 短引线 → 菱形 connector → 网名标签”，与 test.ms14 同款。

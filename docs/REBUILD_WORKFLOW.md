@@ -142,6 +142,8 @@ python -m multisimforge sim out.ms14 --nets clk,q0,q1 --tran 5 --csv outdir
 3. 一致性：按实际 item 重建 `CiCircuit/Nodes` 与 `CiCircuit/Components`。
 4. 网名与隐藏电源脚同名时（`vcc` vs 74LSxx 的隐藏 VCC 脚）会被 Multisim 当全局电源网合并 → connector 改名 `vcc_net`。
 5. 新会话验证：`RunSimulation` `SimulationState=1` + `report_netlist` 分组与 wire 版逐网一致（忽略单脚网）。
-6. **外观**：模板 connector 的 pin symbol 是 -90° 旋转的，直接 clone 后短引线会竖起来、看起来只有小点 →
-   用 `fix_conn_geometry.py` 把每个 connector 重排成 native 布局（pin symbol 单位旋转 + 菱形 (-9,0) + 文本 (-7,-23)），
+6. **外观**：test.ms14 的 connector 并不是贴在引脚上——42 根 stub 中 41 根是 18/27/45/54 单位的真实导线。
+   要把 connector 移到引脚外 18 单位（方向=器件引脚 bbox 中心指向该引脚；Ground 用符号图形 bbox 中心），
+   并把 stub wire 的 Points 改成两端点；再用 `fix_conn_geometry.py` 按 native 布局重排 connector 内部
+   （pin symbol 单位旋转 + 菱形 (-9,0) + 文本 (-7,-23)）。脚本 `add_conn_lead.py`，均并入 `make_connect_final.py`。
    导图才是“引脚 → 短引线 → 菱形 → 标签”。（详见 PITFALLS §10.7）
