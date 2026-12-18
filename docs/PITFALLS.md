@@ -222,3 +222,18 @@ CVirtualConnector + 一段 18 单位短导线连到引脚，引脚之间不画�
    - 把 stub wire 的 `Points` 改成 2 个点：connector 端点 → 引脚端点（wire 的 Connect1/Connect2 不变）。
 3. 之后照常新会话验证：`SimulationState=1` + report 分组与 wire 版一致（15/15）。
    改完导图能看到清楚的“引脚 → 短引线 → 菱形 connector → 网名标签”，与 test.ms14 同款。
+
+### 10.8 “散落的小红点”= wire 版 junction hub 残迹（2026-12-18 追加）
+
+wire 版（MultisimForge build）把多引脚网表示为：每网一个 junction hub 端点（常在 (0,0)），
+其 ConnectList 列出该网全部引脚端点；每个引脚端点也带一个反指 hub 的 ConnectList 子项。
+删掉导线后这些对象没人引用，但 Multisim 仍会渲染 → 图上散落小红点（每文件最多两三百个）。
+另外 convert_to_conn.py 的端点模板取自 hub 端点，克隆出的 connector 端点也带着
+残留 ConnectList 子项和指向旧 hub 位置的 Transformer-M20/M21。
+
+修法（clean_conn_eps.py + strip_junction_eps.py，均并入 make_connect_final.py 末尾）：
+1. connector 端点对象：清空 ConnectList 子项、删 6 个 Transformer-M*、Mobility=1、
+   Pen-Style=5、Pen-Color=0（native 引脚端点形态）。
+2. 删除所有“无 wire 引用且无 CIITPinConnectorComp ConnectList 引用”的 CODPinComp item。
+3. 删除所有“无 wire NodeText 引用”的 CODNodeTextComp（Output 全为空的节点文本残迹）。
+清理后新会话验证不变（15/15 state=1、分组一致），图面无孤立点。
