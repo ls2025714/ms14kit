@@ -1,4 +1,4 @@
-﻿# MultisimForge 重建路线（2026-12-17 实战总结）
+# MultisimForge 重建路线（2026-12-17 实战总结）
 
 从「把 15 个老 .ms14 实验（D1–D8 + A2–A8）全部重做」里整出来的第二条路：
 **别在老文件上做 XML 手术，直接拿真零件 + MultisimForge 重新 build 一遍。**
@@ -129,3 +129,16 @@ python -m multisimforge sim out.ms14 --nets clk,q0,q1 --tran 5 --csv outdir
 | A6 运放应用 | LM741 反相加法 + LM339AD 比较器 |
 | A7 信号+功放 | 文氏桥 LM741(1.6k/0.1µ)+kick + 2N3904/3906 互补射随（1.03 kHz） |
 | A8 稳压电源 | 17V AC → 1N4001 桥 → 1000µ → LM317K(240/2k) → 11.77 V |
+
+## 9. 从重建 wire 版生成「纯 connect 风格」（2026-12-18 实测 15/15）
+
+用户样例 `test.ms14` 的风格：每个可见引脚挂一个同名 `CVirtualConnector` + 零长 stub 线，引脚之间不画导线，
+同名 connector 并网。把 15 个 `build\*.ms14` 全转成这种风格的实测要点（细节/证据见 `docs/PITFALLS.md` §10）：
+
+1. 跑 `convert_to_conn.py`：删全部旧 wire、`CONV_SKIPNETS=""`（电源网也挂 connector）、
+   `CONV_NOWIRENM=1`（stub wire 不要继承模板 wire 的 NetModifier，否则整板短成一个网 —— D2/D7 的老 bug）、
+   `CONV_REQUIRE_EP=1`（源里没有端点对象的悬空脚跳过）。
+2. **并网开关**：把 connector 端点 `CODPinComp` item 从 `CODComposite/Objects` 挪进 `CODComposite/ReferencedComponents`。
+3. 一致性：按实际 item 重建 `CiCircuit/Nodes` 与 `CiCircuit/Components`。
+4. 网名与隐藏电源脚同名时（`vcc` vs 74LSxx 的隐藏 VCC 脚）会被 Multisim 当全局电源网合并 → connector 改名 `vcc_net`。
+5. 新会话验证：`RunSimulation` `SimulationState=1` + `report_netlist` 分组与 wire 版逐网一致（忽略单脚网）。

@@ -49,6 +49,10 @@ SPICE 模型文本（`CiaSpiceTmpltExprt` 的 `Value`/`String` 属性）里 `\n`
 
 ## 3. connector 标号风格（CVirtualConnector）
 
+> ⚠ 2026-12-18 更新：这一节能让同名 connector 真正并网的关键不在下面的 1–6 步，
+> 而在**端点对象必须放进 `CODComposite/ReferencedComponents`**，以及 wire 克隆时不能带
+> 原导线的 NetModifier。完整机制见 §10，下面保留最早（fig3-7 手改时代）的记录。
+
 Multisim 里 **同名 CVirtualConnector 会自动互连**（report 里合并成一个 net）。
 要把某根线改成「标签式」：
 
@@ -126,3 +130,71 @@ report 的 “Component” 列是**显示名**，可能不是 CiComponent 的 Lo
 - 单脚网没有导线（探针放不上）→ 输出接 10k 到 0。
 - 交互 Run 到点自动停 = spec 的 `sim_time`；`multisimforge set-sim-time file <秒>` 改。
 - 每次 survey/RunSimulation 会杀 Multisim → MultisimForge 的 COM worker 要重启。
+
+## 10. 2026-12-18 补：connect 风格真正生效的条件（15 个实验全部改成纯 connect）
+
+背景：把 15 个重建 `.ms14`（A2–A8、D1–D8）做成 `test.ms14` 的 connect 风格——每个可见引脚挂一个
+CVirtualConnector + 零长 stub 线，引脚之间不画导线，同名 connector 并网。**15/15 实测通过**
+（新会话 RunSimulation `SimulationState=1`，report_netlist 的逐网分组与 wire 版一致，纯单脚网忽略）。
+
+### 10.1 connector 能并网的 3 个硬条件（实测）
+
+1. **connector 的端点 `CODPinComp` item 必须在 `CODComposite/ReferencedComponents` 里**（和普通引脚端点在同一个池子），
+   放到 `CODComposite/Objects` 里不行。
+   - 对“已删长线、只剩 stub、各脚成孤立网 1..14”的 A2 文件，**只把 connector 端点从 Objects 挪进 ReferencedComponents**
+     （CiCircuit 列表都不修）→ 报告立刻按 connector 名并网。
+   - 反过来只修 `CiCircuit/Nodes|Components`、不挪端点 → 仍是孤立网 1..14。
+   - 结论：netlist 只认 ReferencedComponents 里的 endpoint；`Objects` 里的 CODPinComp 只是图形。
+2. **connector 引脚 ↔ 目标引脚必须有 stub 导线**（`CIITLinkComp`，Connect1/Connect2=两个端点 ID）。
+   没有任何 wire 时只有 connector 也不行（原生 test.ms14 全删 wire 只剩 Ground）。
+3. **克隆的 stub 导线不能带原导线的 NetModifier**：若照抄源 wire 的
+   `<ElectricalObject><ModifierInfo><Element NetModifier="&ASCNI_EWB_NET_NAME"><Item Value="&ASC<net>">`，
+   所有 stub 会被钉到那一个网上（D2 的 `fc`、D7 的 `con`）→ 整张电路短成一个网，SimulationState 还可能是 0。
+   克隆时删掉 `<ElectricalObject>`（或改成 AUTONAMED 空名）。这是 D2/D7 长期“一转换就并一网”的真凶。
+
+### 10.2 不是原因的东西（都实测过，别再查）
+
+- CVirtualConnector 子树本身：native 与 clone 的 deep-diff 除名字/Guid/外观数值外完全同构。
+- `CDesignNetContainer/NetLabels` 里的 `CSchDesignNetLabel`（202 条）和两个 `CNetPropertyHandler` map：
+  把原生 test_stubonly 的这些记录全清空，**netlist 仍按 connector 名并网**（打开时重建）→ 不用手写这张表。
+- `CiComponent.LocalName` / `CIITSymTextCompName.Output` 改名、VIRTUAL modifier 的 `Item/@Guid` 全部相同（来自模板）、
+  `CiNode.LocalName`、`wire.Node/NodeText`、引脚 `CiPort.Nodes` 的 stale 引用、`SymCompID` 撞车 —— 都不是并网键。
+- CiCircuit.Nodes/Components 仅建议保持一致（不必依赖它）。
+
+### 10.3 connector 的并网字段
+
+`CVirtualConnector` → `CIITPinSymbolComp` →
+`<ElectricalObject><ModifierInfo><Element NetModifier="&ASCNI_EWB_NET_VIRTUAL"><Item Value="&ASC<name>" Guid="{…}"/></Element></ModifierInfo></ElectricalObject>`。
+`Value` 同名（去 `&ASC` 后的名字）的 connectors 在 netlist 里合成一个网。隐藏电源脚是 `NI_EWB_NET_HIDDEN` + pin 名；
+普通 wire 是 AUTONAMED。
+
+### 10.4 隐藏脚、无端点脚、命名冲突（新踩的坑）
+
+- **隐藏电源脚**（`<HiddenPins>` 下的 CIITPinSymbolComp，无端点无 wire）不挂 connector；它们按 pin 名（VCC/GND…）隐式并网。
+  全是隐藏脚的网（如 D1–D8 的 gnd 网）删掉旧 CiNode 后仍会以同名网出现在 report 里，不需要 connector。
+- **没有端点对象的引脚**（`CIITPinSymbolComp/ConnectList` 里的 endpoint ID 在文件里找不到对应 CODPinComp 对象，
+  如 D1/D2 的 V1.1）在 wire 版的 report 里本来就不出现。别给它造 connector（会凭空多一个连接：D1 会多出 V1.1 挂 VCC）。
+  判据：`ConnectList` 的端点 ID 是否在“有 CenterX 的 CODPinComp item”集合里（`ep_coords`）。
+- **设计网名与隐藏脚同名**（如 `vcc` 网：有可连引脚，同时 74LS00 有隐藏 VCC 脚）：connector 叫 `vcc` 会被
+  Multisim 当成全局 VCC 电源网，与隐藏 VCC 脚并成一张网；而 wire 版基线里它们是分开的两组
+  （`VCC`=有线组、`VCC_1`=隐藏脚组）。把该网 connector 改名 `vcc_net` 后分组与基线逐网一致（D3/D4/D6/D8 的做法；只名字不同）。
+- 网名 `0`/`GND` 的 connector 正常可用（rebuild 的 `0` 网里 Ground 符号脚也是普通 CiComponent/CiPort）。
+
+### 10.5 从 wire 版生成纯 connect 版的流程（本次 15 个的脚本 `make_connect_final.py`）
+
+1. `xmlio.load(build.ms14)`。
+2. pre-pass：某 CiNode 同时含“有端点对象的引脚”和“隐藏脚”，且网名（去 &ASC）与隐藏脚名大小写不敏感相等 →
+   `CiNode.LocalName` 改 `&ASC<name>_net`。
+3. `convert_to_conn.py`：不设 `CONV_KEEPWIRES`（删全部旧 wire）、`CONV_SKIPNETS=""`（电源网也挂）、
+   `CONV_NOWIRENM=1`（stub wire 删 ElectricalObject）、`CONV_REQUIRE_EP=1`（无端点对象脚跳过）。
+   它为每个真引脚 clone `CVirtualConnector+CiComponent+CiPort`、新端点、零长 stub wire，并给每对 (connector,pin) 建 CiNode。
+4. **把 connector 新端点 item 从 `CODComposite/Objects` 挪到 `CODComposite/ReferencedComponents`**（并网开关）。
+5. （一致性）按实际 item 重建 `CiCircuit/Nodes`、`CiCircuit/Components`。
+6. `xmlio.save` → 新会话 `open_circuit → RunSimulation → SimulationState==1 → report_netlist → StopSimulation`。
+7. 比对：report 按 net 分组（列间 ≥2 空格），`sorted(sorted(pins))` 比 ≥2 脚的组，单脚网忽略。
+
+### 10.6 验证环境提示
+
+- 每个文件用**新的 python 进程**并先 `Get-Process multisim | Stop-Process -Force`；同进程第二次 `open_circuit` 会静默崩。
+- 设 `TEMP/TMP` 到可写目录，否则 Win32COM `gen_py` 会报 PermissionError。
+- 15 个成品：`build_connect\*.ms14`；报告 `build_connect\*_report.txt`；中间件/脚本 `build_connect\_mf\fix\`。

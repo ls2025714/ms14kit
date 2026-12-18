@@ -1,4 +1,4 @@
-﻿# ms14kit
+# ms14kit
 
 Multisim 14 `.ms14` 文件的小工具箱 —— 从「图 3-7 动态扫描显示电路（显示 5656）」的实战里总结出来的脚本与踩坑记录。
 
@@ -52,7 +52,7 @@ python scripts\simcheck_any.py foo.ms14
 - lxml 会把**属性值里的换行压成空格**：`SimState`（12 万字节）被压坏 → 网表正常、**仿真就是起不来**（state 0）→ 用 `fix_newlines_any.py` 恢复。
 - lxml 会把 SUBCKT 文本的空白折叠 → 模型坏 → 用 `fix_subckt_any.py` 按原表的 norm 值恢复。
 - **不要改 CiNode 的 Ports 列表** → netlist report 直接崩（heap corruption）→ 要改连接就删旧 wire + 建新端点、新 wire。
-- connector 标号风格（同名 CVirtualConnector 自动互连）：克隆 `CiComponent + CVirtualConnector + CiPort` 三件套，重新分配 ID/PortID，同名即可。
+- connector 标号风格（同名 CVirtualConnector 自动互连）：克隆 `CiComponent + CVirtualConnector + CiPort` 三件套，重新分配 ID/PortID，同名即可。**真正生效的硬条件（2026-12-18 实测，15/15）见 docs/PITFALLS.md §10**：connector 端点必须放进 `CODComposite/ReferencedComponents`、必须有 stub 线、stub 线不能带原导线的 NetModifier。
 - 克隆元件别忘了：`CiCircuit/Components` 加引用、`CiComponent/Ports` 里的 CiID 也要换成新 CiPort 的、InstanceID 要唯一。
 - netlist report 的 “Component” 列是显示名，可能对不上 LocalName（U6 写成 U4、S3 写成 S1）——认连接关系，别认名字。
 
