@@ -198,3 +198,22 @@ CVirtualConnector + 零长 stub 线，引脚之间不画导线，同名 connecto
 - 每个文件用**新的 python 进程**并先 `Get-Process multisim | Stop-Process -Force`；同进程第二次 `open_circuit` 会静默崩。
 - 设 `TEMP/TMP` 到可写目录，否则 Win32COM `gen_py` 会报 PermissionError。
 - 15 个成品：`build_connect\*.ms14`；报告 `build_connect\*_report.txt`；中间件/脚本 `build_connect\_mf\fix\`。
+
+### 10.7 外观：connector 符号的“短引线”要按 native 布局重排（2026-12-18 追加）
+
+模板 connector（connect.ms14）里的 CIITPinSymbolComp 是旋转 -90° 的（Transformer-M00≈0, M01=1, M10=-1, M11≈0），
+菱形在根节点 (-5,-4) 处。直接 clone 后按“根节点平移到 (pin-5, pin)”放，会让 connector 内部那根 5 单位小引线
+变成**竖直**的、菱形落在引脚的斜上方 6 单位处 —— 在缩放后的图里就是“引脚旁边只有一堆小点，看不到短引线”。
+
+native 	est.ms14 的 connector（相对它自己的 pin 端点，即 CODPinComp 的 CenterX/CenterY）：
+- pin symbol 原点 (-5, 0)，**无旋转**；内部 CODLineComp 0→5 水平 → 一段可见的 5 单位短引线正对引脚；
+- 外菱形中心 (-9, 0)，旋转 -45°（M00=0.7071, M01=-0.7071, M10=0.7071, M11=0.7071）；小内菱形同位置；
+- 文本锚点 (-7, -23)（在短引线上方）。
+
+修法（ix_conn_geometry.py，已并入 make_connect_final.py）：每个 connector 用其 pin 端点坐标 (tx,ty)：
+- root：M00..M11=1,0,0,1；M20=tx-5, M21=ty；
+- CIITPinSymbolComp：单位旋转、平移 (0,0)；
+- 两个 CODRectComp：45°旋转、平移 (-4, 0)（大菱形 0.7071、小菱形 0.88388）；
+- CIITSymTextCompName：单位旋转、平移 (-2, -23)。
+只改几何、不改任何 ID/端点/连接，netlist 与 state 重新验证不变（15/15）。改完后导图能看到
+“引脚 → 短引线 → 菱形 → 标签”的完整 on-page connector 样式。
