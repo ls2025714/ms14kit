@@ -13,12 +13,28 @@ scripts/
   report_any.py         用 Multisim COM 出网表报告 (netlist report)
   simcheck_any.py       跑一次仿真，读 SimulationState
   verify_fig37.py       对图 3-7 的网表报告做断言
+skills/
+  ms14-connect-style/   ★connect 风格转换技能（一键 wire→connect，含验证脚本，可装进 agent 的 skills 目录）
 docs/
   PITFALLS.md           .ms14 格式的坑（必读）
   REBUILD_WORKFLOW.md   用 MultisimForge 重建整份电路（真零件 harvest + 数据库模型文本 + 自测，2026-12-17）
 examples/
   fig37_5656/           成品例子：动态扫描显示 5656（.ms14 + 说明）
 ```
+
+## connect 风格转换（2026-12-18/19）
+
+把 wire 版 `.ms14` 一键转成 test.ms14 那种 connect 风格（每脚一个同名 CVirtualConnector + 18 单位真实短引线、
+无引脚间长线、同名并网），并新会话实测（state=1 + netlist 分组=wire 基线）：
+
+```powershell
+python skills\ms14-connect-style\scripts\make_connect_final.py <build.ms14> <out.ms14>
+python skills\ms14-connect-style\scripts\verify_one.py <out.ms14> <report.txt>
+```
+
+也可把 `skills/ms14-connect-style/` 整个目录拷进 `~/.cursor/skills/` 作为 agent skill 使用（SKILL.md 有完整流程与坑）。
+机制细节见 `docs/PITFALLS.md` §10（端点池必须 ReferencedComponents、stub 不能带 NetModifier、vcc_net 改名、
+孤立 junction 点清除等）。
 
 ## 环境
 
